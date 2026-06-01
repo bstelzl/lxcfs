@@ -1,0 +1,76 @@
+  220  git clone -b test3 https://github.com/bstelzl/lxcfs
+  221  apt install git
+  222  git clone -b test3 https://github.com/bstelzl/lxcfs
+  223  ls
+  224  cd lxcfs/
+  226  ls
+  227  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  228  apt install meson fuse3
+  229  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  230  apt install python3 jinja2
+  231  apt install python3
+  232  apt install python3-jinja2
+  233  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  234  apt install fuse3-dev 
+  235  apt install fuse3-lib
+  236  apt install libfuse3-dev
+  237  apt install camke
+  238  apt install cmake
+  239  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  240  apt install fuse3
+  241  apt install pkg-config
+  242  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  243  apt install help2man
+  244  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  245  meson compile -C build/
+  246  apt install systemd
+  247  apt install libsystemd-dev
+  249  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  250  apt install pkgconfig-systemd
+  251  apt install pkg-config-systemd
+  252  pkg-config --modversion libsystemd
+  253  meson setup -Dinit-script=none --prefix=/opt/lxcfs-test build/
+  254  apt install pkg-config libfuse3-dev libsystemd-dev python3-jinja2
+  256  pkg-config --modversion libsystemd
+  257  rm -r build
+  258  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  259  ls
+  263  apt install libsystemd-dev pkg-config
+  264  echo $PKG_CONFIG_PATH
+  265  export PKG_CONFIG_PATH=/usr/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig
+  267  ls build/
+  268  rm -r build/
+  270  apt install cmake-systemd
+  271  apt install systemd-dev
+  273  lxcfs -v
+  274  ls /opt/
+  275  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  276  rm -r build/
+  277  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  278  meson compile -C build/
+  279  build/lxcfs -v
+  280  grep -nrw "7.0.0" .
+  281  nano meson.build 
+  282  rm -r build/
+  283  meson setup -Dinit-script=systemd --prefix=/opt/lxcfs-test build/
+  284  compile -C build/
+  285  meson compile -C build/
+  286  build/lxcfs -v
+  287  whereis lxcfs
+  288  ls -lisa /usr/bin/lxcfs
+  289  ls
+  290  cd
+  291  ls
+  292  ls /usr/lib64/lxcfs
+  293  cat > deploy_lxcfs.sh
+  294  ls
+  295  ls -lisa
+  296  mv liblxcfs.so liblxcfs.so.old-working
+  297  cp lxcfs/build/liblxcfs.so .
+  298  ls
+  299  cat deploy_lxcfs.sh 
+  300  lxcfs -v
+  301  rm /usr/lib/x86_64-linux-gnu/liblxcfs.so
+  302  cp liblxcfs.so /usr/lib/x86_64-linux-gnu/liblxcfs.so
+  303  kill -s USR1 $(pidof lxcfs)
+  304  lxcfs -v
