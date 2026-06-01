@@ -17,7 +17,6 @@
 
 #include "lxcfs_fuse.h"
 
-#include "cgroup_fuse.h"
 #include "macro.h"
 #include "proc_cpuview.h"
 #include "proc_fuse.h"
@@ -66,14 +65,36 @@ enum lxcfs_virt_t {
 
 	LXC_TYPE_SYS_DEVICES_SYSTEM_CPU_ONLINE,
 #define LXC_TYPE_SYS_DEVICES_SYSTEM_CPU_ONLINE_PATH "/sys/devices/system/cpu/online"
+
+	LXC_TYPE_PROC,
+	LXC_TYPE_PROC_PRESSURE,
+	LXC_TYPE_PROC_PRESSURE_IO,
+#define LXC_TYPE_PROC_PRESSURE_IO_PATH "/proc/pressure/io"
+
+	LXC_TYPE_PROC_PRESSURE_CPU,
+#define LXC_TYPE_PROC_PRESSURE_CPU_PATH "/proc/pressure/cpu"
+
+	LXC_TYPE_PROC_PRESSURE_MEMORY,
+#define LXC_TYPE_PROC_PRESSURE_MEMORY_PATH "/proc/pressure/memory"
 	LXC_TYPE_MAX,
 };
 
 /* Macros below used to check the class from the file types above */
 #define LXCFS_TYPE_CGROUP(type) (type >= LXC_TYPE_CGDIR && type <= LXC_TYPE_CGFILE)
-#define LXCFS_TYPE_PROC(type) (type >= LXC_TYPE_PROC_MEMINFO && type <= LXC_TYPE_PROC_SLABINFO)
+#define LXCFS_TYPE_PROC(type) ((type >= LXC_TYPE_PROC_MEMINFO && type <= LXC_TYPE_PROC_SLABINFO) || \
+							   (type >= LXC_TYPE_PROC && type <= LXC_TYPE_PROC_PRESSURE_MEMORY))
 #define LXCFS_TYPE_SYS(type) (type >= LXC_TYPE_SYS && type <= LXC_TYPE_SYS_DEVICES_SYSTEM_CPU_ONLINE)
 #define LXCFS_TYPE_OK(type) (type >= LXC_TYPE_CGDIR && type < LXC_TYPE_MAX)
+
+/*
+ * This signal will be used in /proc/pressure/{cpu, memory, io} poll()
+ * virtualization to notify a background thread that it's
+ * a time to finish.
+ *
+ * We don't need a handler for this, we want this signal to be
+ * ignored, but interrupt any interruptible syscall like poll().
+ */
+#define SIG_NOTIFY_POLL_WAKEUP (SIGRTMIN + 0)
 
 /*
  * This signal will be used to signal fuse request processing thread that
@@ -94,34 +115,45 @@ extern int rwlock_rdlock_interruptible(pthread_rwlock_t *l);
 extern int rwlock_wrlock_interruptible(pthread_rwlock_t *l);
 
 struct file_info {
-	char *controller;
-	char *cgroup;
-	char *file;
+	union {
+		struct {
+			char *controller;
+			char *cgroup;
+			char *file;
+		};
+		struct {
+			void *private_data;
+		};
+	};
 	int type;
 	char *buf; /* unused */
 	int buflen;
-	int size; /*actual data size */
+	int size; /* actual data size */
 	int cached;
 };
 
 struct lxcfs_opts {
 	bool swap_off;
-	bool use_pidfd;
+	bool use_pidfd; /* deprecated; we assume it is TRUE */
 	bool use_cfs;
 	/*
 	 * Ideally we'd version by size but because of backwards compatability
 	 * and the use of bool instead of explicited __u32 and __u64 we can't.
 	 */
 	__u32 version;
-        // As of opts version 2.
-        char runtime_path[PATH_MAX];
+	// As of opts version 2.
+	char runtime_path[PATH_MAX];
+	bool zswap_off;
+	bool psi_poll_on;
 };
 
 typedef enum lxcfs_opt_t {
-	LXCFS_SWAP_ON	= 0,
-	LXCFS_PIDFD_ON	= 1,
-	LXCFS_CFS_ON	= 2,
-	LXCFS_OPTS_MAX	= LXCFS_CFS_ON,
+	LXCFS_SWAP_ON		= 0,
+	LXCFS_PIDFD_ON		= 1,
+	LXCFS_CFS_ON		= 2,
+	LXCFS_ZSWAP_ON		= 3,
+	LXCFS_PSI_POLL_ON	= 4,
+	LXCFS_OPTS_MAX		= LXCFS_PSI_POLL_ON,
 } lxcfs_opt_t;
 
 
@@ -130,6 +162,7 @@ extern void prune_init_slice(char *cg);
 extern bool supports_pidfd(void);
 extern bool liblxcfs_functional(void);
 extern bool liblxcfs_can_use_swap(void);
+extern bool liblxcfs_can_use_zswap(void);
 extern bool liblxcfs_memory_is_cgroupv2(void);
 extern bool liblxcfs_can_use_sys_cpu(void);
 extern bool liblxcfs_has_versioned_opts(void);
@@ -149,9 +182,16 @@ static inline bool lxcfs_has_opt(struct lxcfs_opts *opts, lxcfs_opt_t opt)
 			return liblxcfs_can_use_swap();
 		return false;
 	case LXCFS_PIDFD_ON:
-		return opts->use_pidfd;
+		return true;
 	case LXCFS_CFS_ON:
 		return opts->use_cfs;
+	case LXCFS_ZSWAP_ON:
+		/* Check opts version before accessing zswap_off (added in version 3) */
+		if (opts->version >= 3 && !opts->zswap_off)
+			return liblxcfs_can_use_zswap();
+		return false;
+	case LXCFS_PSI_POLL_ON:
+		return (opts->version >= 4 && opts->psi_poll_on);
 	}
 
 	return false;

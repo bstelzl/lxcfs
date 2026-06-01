@@ -3,6 +3,9 @@
 option('tests', type : 'boolean', value: 'false',
        description : 'enable tests')
 
+option('mocks', type : 'boolean', value: 'false',
+       description : 'enable CI-only features (mocks some things in LXCFS for CI/testing purposes)')
+
 option('runtime-path', type : 'string', value : '/run',
        description : 'the runtime directory')
 
@@ -17,5 +20,5 @@ option('docs', type : 'boolean', value: 'true',
        description : 'build documentation')
 
 option('fuse-version', type : 'combo',
-       choices : ['auto', '2', '3'], value : 'auto',
+       choices : ['auto', '3'], value : 'auto',
        description : 'fuse version to use')

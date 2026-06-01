@@ -31,6 +31,7 @@
 #include "lxcfs_fuse_compat.h"
 #include "macro.h"
 #include "memory_utils.h"
+#include "utils.h"
 
 #define PID_FILE "/lxcfs.pid"
 
@@ -241,436 +242,83 @@ static void sigusr1_reload(int signo, siginfo_t *info, void *extra)
 	need_reload = 1;
 }
 
+static void sig_noop_handler(int signo, siginfo_t *info, void *extra) {}
+
 /* Functions to run the library methods */
-static int do_cg_getattr(const char *path, struct stat *sb)
-{
-	char *error;
-	int (*__cg_getattr)(const char *path, struct stat *sb);
 
-	dlerror();
-	__cg_getattr = (int (*)(const char *, struct stat *))dlsym(dlopen_handle, "cg_getattr");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_getattr()", error);
-
-	return __cg_getattr(path, sb);
+#define DEF_LIB_FS_OP(type, fsop)					\
+static int do_##type##_##fsop(LIB_FS_##fsop##_OP_ARGS_TYPE)	\
+{									\
+	char *error;							\
+	int (*__##type##_##fsop)(LIB_FS_##fsop##_OP_ARGS_TYPE);	\
+									\
+	dlerror();							\
+	__##type##_##fsop = (int (*)(LIB_FS_##fsop##_OP_ARGS_TYPE))dlsym(dlopen_handle, #type"_"#fsop); \
+	error = dlerror();						\
+	if (error)							\
+		return log_error(-1, "%s - Failed to find "#type"_"#fsop"()", error); \
+									\
+	return __##type##_##fsop(LIB_FS_##fsop##_OP_ARGS);				\
 }
 
-static int do_proc_getattr(const char *path, struct stat *sb)
-{
-	char *error;
-	int (*__proc_getattr)(const char *path, struct stat *sb);
+#define LIB_FS_getattr_OP_ARGS_TYPE const char *path, struct stat *sb
+#define LIB_FS_getattr_OP_ARGS	    path, sb
+DEF_LIB_FS_OP(proc , getattr)
+DEF_LIB_FS_OP(sys  , getattr)
+
+#define LIB_FS_read_OP_ARGS_TYPE	const char *path, char *buf, size_t size, \
+					off_t offset, struct fuse_file_info *fi
+#define LIB_FS_read_OP_ARGS		path, buf, size, offset, fi
+DEF_LIB_FS_OP(proc , read)
+DEF_LIB_FS_OP(sys  , read)
+
+#define LIB_FS_write_OP_ARGS_TYPE	const char *path, const char *buf, size_t size, \
+					off_t offset, struct fuse_file_info *fi
+#define LIB_FS_write_OP_ARGS		path, buf, size, offset, fi
+DEF_LIB_FS_OP(proc , write)
+DEF_LIB_FS_OP(sys  , write)
+
+#define LIB_FS_poll_OP_ARGS_TYPE	const char *path, struct fuse_file_info *fi, \
+					struct fuse_pollhandle *ph, unsigned *reventsp
+#define LIB_FS_poll_OP_ARGS		path, fi, ph, reventsp
+DEF_LIB_FS_OP(proc , poll)
+
+#define LIB_FS_readdir_OP_ARGS_TYPE	const char *path, void *buf, fuse_fill_dir_t filler, \
+					off_t offset, struct fuse_file_info *fi
+#define LIB_FS_readdir_OP_ARGS		path, buf, filler, offset, fi
+DEF_LIB_FS_OP(proc , readdir)
+DEF_LIB_FS_OP(sys  , readdir)
+
+#define LIB_FS_readlink_OP_ARGS_TYPE	const char *path, char *buf, size_t size
+#define LIB_FS_readlink_OP_ARGS		path, buf, size
+DEF_LIB_FS_OP(sys  , readlink)
+
+#define LIB_FS_open_OP_ARGS_TYPE	const char *path, struct fuse_file_info *fi
+#define LIB_FS_open_OP_ARGS		path, fi
+DEF_LIB_FS_OP(proc , open)
+DEF_LIB_FS_OP(sys  , open)
+
+#define LIB_FS_access_OP_ARGS_TYPE	const char *path, int mode
+#define LIB_FS_access_OP_ARGS		path, mode
+DEF_LIB_FS_OP(proc , access)
+DEF_LIB_FS_OP(sys  , access)
+
+#define LIB_FS_opendir_OP_ARGS_TYPE	const char *path, struct fuse_file_info *fi
+#define LIB_FS_opendir_OP_ARGS		path, fi
+DEF_LIB_FS_OP(proc , opendir)
+DEF_LIB_FS_OP(sys  , opendir)
+
+#define LIB_FS_release_OP_ARGS_TYPE	const char *path, struct fuse_file_info *fi
+#define LIB_FS_release_OP_ARGS		path, fi
+DEF_LIB_FS_OP(proc , release)
+DEF_LIB_FS_OP(sys  , release)
+
+#define LIB_FS_releasedir_OP_ARGS_TYPE	const char *path, struct fuse_file_info *fi
+#define LIB_FS_releasedir_OP_ARGS		path, fi
+DEF_LIB_FS_OP(proc , releasedir)
+DEF_LIB_FS_OP(sys  , releasedir)
 
-	dlerror();
-	__proc_getattr = (int (*)(const char *, struct stat *)) dlsym(dlopen_handle, "proc_getattr");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_getattr()", error);
-
-	return __proc_getattr(path, sb);
-}
-
-static int do_sys_getattr(const char *path, struct stat *sb)
-{
-	char *error;
-	int (*__sys_getattr)(const char *path, struct stat *sb);
-
-	dlerror();
-	__sys_getattr = (int (*)(const char *, struct stat *)) dlsym(dlopen_handle, "sys_getattr");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_getattr()", error);
-
-	return __sys_getattr(path, sb);
-}
-
-static int do_cg_read(const char *path, char *buf, size_t size, off_t offset,
-		      struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_read)(const char *path, char *buf, size_t size, off_t offset,
-			 struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_read = (int (*)(const char *, char *, size_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "cg_read");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_read()", error);
-
-	return __cg_read(path, buf, size, offset, fi);
-}
-
-static int do_proc_read(const char *path, char *buf, size_t size, off_t offset,
-			struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__proc_read)(const char *path, char *buf, size_t size,
-			   off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__proc_read = (int (*)(const char *, char *, size_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "proc_read");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_read()", error);
-
-	return __proc_read(path, buf, size, offset, fi);
-}
-
-static int do_sys_read(const char *path, char *buf, size_t size, off_t offset,
-		       struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_read)(const char *path, char *buf, size_t size,
-			  off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_read = (int (*)(const char *, char *, size_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "sys_read");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_read()", error);
-
-	return __sys_read(path, buf, size, offset, fi);
-}
-
-static int do_cg_write(const char *path, const char *buf, size_t size,
-		       off_t offset, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_write)(const char *path, const char *buf, size_t size,
-			  off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_write = (int (*)(const char *, const char *, size_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "cg_write");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_write()", error);
-
-	return __cg_write(path, buf, size, offset, fi);
-}
-
-static int do_sys_write(const char *path, const char *buf, size_t size,
-		       off_t offset, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_write)(const char *path, const char *buf, size_t size,
-			  off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_write = (int (*)(const char *, const char *, size_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "sys_write");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_write()", error);
-
-	return __sys_write(path, buf, size, offset, fi);
-}
-
-static int do_cg_mkdir(const char *path, mode_t mode)
-{
-	char *error;
-	int (*__cg_mkdir)(const char *path, mode_t mode);
-
-	dlerror();
-	__cg_mkdir = (int (*)(const char *, mode_t))dlsym(dlopen_handle, "cg_mkdir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_mkdir()", error);
-
-	return __cg_mkdir(path, mode);
-}
-
-static int do_cg_chown(const char *path, uid_t uid, gid_t gid)
-{
-	char *error;
-	int (*__cg_chown)(const char *path, uid_t uid, gid_t gid);
-
-	dlerror();
-	__cg_chown = (int (*)(const char *, uid_t, gid_t))dlsym(dlopen_handle, "cg_chown");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_chown()", error);
-
-	return __cg_chown(path, uid, gid);
-}
-
-static int do_cg_rmdir(const char *path)
-{
-	char *error;
-	int (*__cg_rmdir)(const char *path);
-
-	dlerror();
-	__cg_rmdir = (int (*)(const char *path))dlsym(dlopen_handle, "cg_rmdir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_rmdir()", error);
-
-	return __cg_rmdir(path);
-}
-
-static int do_cg_chmod(const char *path, mode_t mode)
-{
-	char *error;
-	int (*__cg_chmod)(const char *path, mode_t mode);
-
-	dlerror();
-	__cg_chmod = (int (*)(const char *, mode_t))dlsym(dlopen_handle, "cg_chmod");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_chmod()", error);
-
-	return __cg_chmod(path, mode);
-}
-
-static int do_cg_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
-			 off_t offset, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_readdir)(const char *path, void *buf, fuse_fill_dir_t filler,
-			    off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_readdir = (int (*)(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "cg_readdir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_readdir()", error);
-
-	return __cg_readdir(path, buf, filler, offset, fi);
-}
-
-static int do_proc_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
-			   off_t offset, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__proc_readdir)(const char *path, void *buf, fuse_fill_dir_t filler,
-			      off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__proc_readdir = (int (*)(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "proc_readdir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_readdir()", error);
-
-	return __proc_readdir(path, buf, filler, offset, fi);
-}
-
-static int do_sys_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
-			  off_t offset, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_readdir)(const char *path, void *buf, fuse_fill_dir_t filler,
-			     off_t offset, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_readdir = (int (*)(const char *, void *, fuse_fill_dir_t, off_t, struct fuse_file_info *))dlsym(dlopen_handle, "sys_readdir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_readdir()", error);
-
-	return __sys_readdir(path, buf, filler, offset, fi);
-}
-
-static int do_sys_readlink(const char *path, char *buf, size_t size)
-{
-	char *error;
-	int (*__sys_readlink)(const char *path, char *buf, size_t size);
-
-	dlerror();
-	__sys_readlink = (int (*)(const char *, char *, size_t))dlsym(dlopen_handle, "sys_readlink");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_readlink()", error);
-
-	return __sys_readlink(path, buf, size);
-}
-
-static int do_cg_open(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_open)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_open = (int (*)(const char *, struct fuse_file_info *))dlsym(dlopen_handle, "cg_open");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_open()", error);
-
-	return __cg_open(path, fi);
-}
-
-static int do_cg_access(const char *path, int mode)
-{
-	char *error;
-	int (*__cg_access)(const char *path, int mode);
-
-	dlerror();
-	__cg_access = (int (*)(const char *, int mode))dlsym(dlopen_handle, "cg_access");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_access()", error);
-
-	return __cg_access(path, mode);
-}
-
-static int do_proc_open(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__proc_open)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__proc_open = (int (*)(const char *path, struct fuse_file_info *fi))dlsym(dlopen_handle, "proc_open");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_open()", error);
-
-	return __proc_open(path, fi);
-}
-
-static int do_proc_access(const char *path, int mode)
-{
-	char *error;
-	int (*__proc_access)(const char *path, int mode);
-
-	dlerror();
-	__proc_access = (int (*)(const char *, int mode))dlsym(dlopen_handle, "proc_access");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_access()", error);
-
-	return __proc_access(path, mode);
-}
-
-static int do_sys_open(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_open)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_open = (int (*)(const char *path, struct fuse_file_info *fi))dlsym(dlopen_handle, "sys_open");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_open()", error);
-
-	return __sys_open(path, fi);
-}
-
-static int do_sys_opendir(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_opendir)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_opendir = (int (*)(const char *path, struct fuse_file_info *fi))dlsym(dlopen_handle, "sys_opendir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_opendir()", error);
-
-	return __sys_opendir(path, fi);
-}
-
-static int do_sys_access(const char *path, int mode)
-{
-	char *error;
-	int (*__sys_access)(const char *path, int mode);
-
-	dlerror();
-	__sys_access = (int (*)(const char *, int mode))dlsym(dlopen_handle, "sys_access");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_access()", error);
-
-	return __sys_access(path, mode);
-}
-
-static int do_cg_release(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_release)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_release = (int (*)(const char *path, struct fuse_file_info *))dlsym(dlopen_handle, "cg_release");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_release()", error);
-
-	return __cg_release(path, fi);
-}
-
-static int do_proc_release(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__proc_release)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__proc_release = (int (*)(const char *path, struct fuse_file_info *)) dlsym(dlopen_handle, "proc_release");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find proc_release()", error);
-
-	return __proc_release(path, fi);
-}
-
-static int do_sys_release(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_release)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_release = (int (*)(const char *path, struct fuse_file_info *))dlsym(dlopen_handle, "sys_release");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_release()", error);
-
-	return __sys_release(path, fi);
-}
-
-static int do_cg_opendir(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_opendir)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_opendir = (int (*)(const char *path, struct fuse_file_info *fi))dlsym(dlopen_handle, "cg_opendir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_opendir()", error);
-
-	return __cg_opendir(path, fi);
-}
-
-static int do_cg_releasedir(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__cg_releasedir)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__cg_releasedir = (int (*)(const char *path, struct fuse_file_info *))dlsym(dlopen_handle, "cg_releasedir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find cg_releasedir()", error);
-
-	return __cg_releasedir(path, fi);
-}
-
-static int do_sys_releasedir(const char *path, struct fuse_file_info *fi)
-{
-	char *error;
-	int (*__sys_releasedir)(const char *path, struct fuse_file_info *fi);
-
-	dlerror();
-	__sys_releasedir = (int (*)(const char *path, struct fuse_file_info *))dlsym(dlopen_handle, "sys_releasedir");
-	error = dlerror();
-	if (error)
-		return log_error(-1, "%s - Failed to find sys_releasedir()", error);
-
-	return __sys_releasedir(path, fi);
-}
-
-static bool cgroup_is_enabled = false;
-
-#if HAVE_FUSE3
 static int lxcfs_getattr(const char *path, struct stat *sb, struct fuse_file_info *fi)
-#else
-static int lxcfs_getattr(const char *path, struct stat *sb)
-#endif
 {
 	int ret;
 	struct timespec now;
@@ -684,13 +332,6 @@ static int lxcfs_getattr(const char *path, struct stat *sb)
 		sb->st_mode = S_IFDIR | 00755;
 		sb->st_nlink = 2;
 		return 0;
-	}
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_getattr(path, sb);
-		down_users();
-		return ret;
 	}
 
 	if (strncmp(path, "/proc", 5) == 0) {
@@ -717,15 +358,12 @@ static int lxcfs_opendir(const char *path, struct fuse_file_info *fi)
 	if (strcmp(path, "/") == 0)
 		return 0;
 
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
+	if (strncmp(path, "/proc", 5) == 0) {
 		up_users();
-		ret = do_cg_opendir(path, fi);
+		ret = do_proc_opendir(path, fi);
 		down_users();
 		return ret;
 	}
-
-	if (strcmp(path, "/proc") == 0)
-		return 0;
 
 	if (strncmp(path, "/sys", 4) == 0) {
 		up_users();
@@ -737,35 +375,22 @@ static int lxcfs_opendir(const char *path, struct fuse_file_info *fi)
 	return -ENOENT;
 }
 
-#if HAVE_FUSE3
 static int lxcfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
 			 off_t offset, struct fuse_file_info *fi, enum fuse_readdir_flags flags)
-#else
-static int lxcfs_readdir(const char *path, void *buf, fuse_fill_dir_t filler,
-			 off_t offset, struct fuse_file_info *fi)
-#endif
 {
 	int ret;
 	enum lxcfs_virt_t type;
-	
+
 	type = file_info_type(fi);
 
 	if (strcmp(path, "/") == 0) {
 		if (dir_filler(filler, buf, ".", 0) != 0 ||
 		    dir_filler(filler, buf, "..", 0) != 0 ||
 		    dir_filler(filler, buf, "proc", 0) != 0 ||
-		    dir_filler(filler, buf, "sys", 0) != 0 ||
-		    (cgroup_is_enabled && dir_filler(filler, buf, "cgroup", 0) != 0))
+		    dir_filler(filler, buf, "sys", 0) != 0)
 			return -ENOMEM;
 
 		return 0;
-	}
-
-	if (cgroup_is_enabled && LXCFS_TYPE_CGROUP(type)) {
-		up_users();
-		ret = do_cg_readdir(path, buf, filler, offset, fi);
-		down_users();
-		return ret;
 	}
 
 	if (LXCFS_TYPE_PROC(type)) {
@@ -792,13 +417,6 @@ static int lxcfs_access(const char *path, int mode)
 	if (strcmp(path, "/") == 0 && (mode & W_OK) == 0)
 		return 0;
 
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_access(path, mode);
-		down_users();
-		return ret;
-	}
-
 	if (strncmp(path, "/proc", 5) == 0) {
 		up_users();
 		ret = do_proc_access(path, mode);
@@ -823,13 +441,6 @@ static int lxcfs_releasedir(const char *path, struct fuse_file_info *fi)
 
 	type = file_info_type(fi);
 
-	if (LXCFS_TYPE_CGROUP(type)) {
-		up_users();
-		ret = do_cg_releasedir(path, fi);
-		down_users();
-		return ret;
-	}
-
 	if (LXCFS_TYPE_SYS(type)) {
 		up_users();
 		ret = do_sys_releasedir(path, fi);
@@ -837,12 +448,14 @@ static int lxcfs_releasedir(const char *path, struct fuse_file_info *fi)
 		return ret;
 	}
 
-	if (path) {
-		if (strcmp(path, "/") == 0)
-			return 0;
-		if (strcmp(path, "/proc") == 0)
-			return 0;
+	if (LXCFS_TYPE_PROC(type)) {
+		up_users();
+		ret = do_proc_releasedir(path, fi);
+		down_users();
+		return ret;
 	}
+	if (path && strcmp(path, "/") == 0)
+		return 0;
 
 	lxcfs_error("unknown file type: path=%s, type=%d, fi->fh=%" PRIu64,
 			path, type, fi->fh);
@@ -853,13 +466,6 @@ static int lxcfs_releasedir(const char *path, struct fuse_file_info *fi)
 static int lxcfs_open(const char *path, struct fuse_file_info *fi)
 {
 	int ret;
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_open(path, fi);
-		down_users();
-		return ret;
-	}
 
 	if (strncmp(path, "/proc", 5) == 0) {
 		up_users();
@@ -883,15 +489,8 @@ static int lxcfs_read(const char *path, char *buf, size_t size, off_t offset,
 {
 	int ret;
 	enum lxcfs_virt_t type;
-	
-	type = file_info_type(fi);
 
-	if (cgroup_is_enabled && LXCFS_TYPE_CGROUP(type)) {
-		up_users();
-		ret = do_cg_read(path, buf, size, offset, fi);
-		down_users();
-		return ret;
-	}
+	type = file_info_type(fi);
 
 	if (LXCFS_TYPE_PROC(type)) {
 		up_users();
@@ -908,7 +507,7 @@ static int lxcfs_read(const char *path, char *buf, size_t size, off_t offset,
 	}
 
 	lxcfs_error("unknown file type: path=%s, type=%d, fi->fh=%" PRIu64,
-		path, type, fi->fh); 
+		path, type, fi->fh);
 
 	return -EINVAL;
 }
@@ -918,12 +517,12 @@ int lxcfs_write(const char *path, const char *buf, size_t size, off_t offset,
 {
 	int ret;
 	enum lxcfs_virt_t type;
-	
+
 	type = file_info_type(fi);
 
-	if (cgroup_is_enabled && LXCFS_TYPE_CGROUP(type)) {
+	if (LXCFS_TYPE_PROC(type)) {
 		up_users();
-		ret = do_cg_write(path, buf, size, offset, fi);
+		ret = do_proc_write(path, buf, size, offset, fi);
 		down_users();
 		return ret;
 	}
@@ -936,6 +535,42 @@ int lxcfs_write(const char *path, const char *buf, size_t size, off_t offset,
 	}
 
 	return -EINVAL;
+}
+
+int lxcfs_poll(const char *path, struct fuse_file_info *fi,
+	       struct fuse_pollhandle *ph, unsigned *reventsp)
+{
+	struct fuse_context *fc = fuse_get_context();
+	struct lxcfs_opts *opts = fc->private_data;
+	int ret;
+	enum lxcfs_virt_t type;
+
+	/*
+	 * Note, that if fuse daemon returns ENOSYS once, then
+	 * kernel caches this result in fm->fc->no_poll and never
+	 * sends FUSE_POLL again. It is not a problem for us now,
+	 * because we only need poll() for PSI.
+	 *
+	 * See #726 on GitHub.
+	 */
+	if (!opts->psi_poll_on) {
+		fuse_pollhandle_destroy(ph);
+		return -ENOSYS;
+	}
+
+	type = file_info_type(fi);
+
+	if (LXCFS_TYPE_PROC(type)) {
+		up_users();
+		ret = do_proc_poll(path, fi, ph, reventsp);
+		down_users();
+		return ret;
+	}
+
+	/* default f_op->poll() behavior when not supported */
+	fuse_pollhandle_destroy(ph);
+	*reventsp = DEFAULT_POLLMASK;
+	return 0;
 }
 
 int lxcfs_readlink(const char *path, char *buf, size_t size)
@@ -964,13 +599,6 @@ static int lxcfs_release(const char *path, struct fuse_file_info *fi)
 
 	type = file_info_type(fi);
 
-	if (LXCFS_TYPE_CGROUP(type)) {
-		up_users();
-		ret = do_cg_release(path, fi);
-		down_users();
-		return ret;
-	}
-
 	if (LXCFS_TYPE_PROC(type)) {
 		up_users();
 		ret = do_proc_release(path, fi);
@@ -998,33 +626,11 @@ static int lxcfs_fsync(const char *path, int datasync, struct fuse_file_info *fi
 
 int lxcfs_mkdir(const char *path, mode_t mode)
 {
-	int ret;
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_mkdir(path, mode);
-		down_users();
-		return ret;
-	}
-
 	return -EPERM;
 }
 
-#if HAVE_FUSE3
 int lxcfs_chown(const char *path, uid_t uid, gid_t gid, struct fuse_file_info *fi)
-#else
-int lxcfs_chown(const char *path, uid_t uid, gid_t gid)
-#endif
 {
-	int ret;
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_chown(path, uid, gid);
-		down_users();
-		return ret;
-	}
-
 	if (strncmp(path, "/proc", 5) == 0)
 		return -EPERM;
 
@@ -1039,15 +645,8 @@ int lxcfs_chown(const char *path, uid_t uid, gid_t gid)
  * really make sense for cgroups.  So just return 0 always but do
  * nothing.
  */
-#if HAVE_FUSE3
 int lxcfs_truncate(const char *path, off_t newsize, struct fuse_file_info *fi)
-#else
-int lxcfs_truncate(const char *path, off_t newsize)
-#endif
 {
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0)
-		return 0;
-
 	if (strncmp(path, "/sys", 4) == 0)
 		return 0;
 
@@ -1056,33 +655,11 @@ int lxcfs_truncate(const char *path, off_t newsize)
 
 int lxcfs_rmdir(const char *path)
 {
-	int ret;
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_rmdir(path);
-		down_users();
-		return ret;
-	}
-
 	return -EPERM;
 }
 
-#if HAVE_FUSE3
 int lxcfs_chmod(const char *path, mode_t mode, struct fuse_file_info *fi)
-#else
-int lxcfs_chmod(const char *path, mode_t mode)
-#endif
 {
-	int ret;
-
-	if (cgroup_is_enabled && strncmp(path, "/cgroup", 7) == 0) {
-		up_users();
-		ret = do_cg_chmod(path, mode);
-		down_users();
-		return ret;
-	}
-
 	if (strncmp(path, "/proc", 5) == 0)
 		return -EPERM;
 
@@ -1092,7 +669,6 @@ int lxcfs_chmod(const char *path, mode_t mode)
 	return -ENOENT;
 }
 
-#if HAVE_FUSE3
 static void fuse_intr_sighandler(int sig)
 {
 	(void) sig;
@@ -1126,22 +702,15 @@ static int fuse_init_intr_signal(int signum)
 
 	return 0;
 }
-#endif
 
-#if HAVE_FUSE3
 static void *lxcfs_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
-#else
-static void *lxcfs_init(struct fuse_conn_info *conn)
-#endif
 {
 	if (do_lxcfs_fuse_init() < 0)
 		return NULL;
 
-#if HAVE_FUSE3
 	cfg->direct_io = 1;
 	cfg->intr = 1;
 	cfg->intr_signal = LXCFS_INTR_SIGNAL;
-#endif
 
 	return fuse_get_context()->private_data;
 }
@@ -1165,17 +734,11 @@ const struct fuse_operations lxcfs_ops = {
 	.truncate	= lxcfs_truncate,
 	.write		= lxcfs_write,
 	.readlink	= lxcfs_readlink,
+	.poll		= lxcfs_poll,
 
 	.create		= NULL,
 	.destroy	= NULL,
-#if !HAVE_FUSE3
-	.fgetattr	= NULL,
-#endif
 	.fsyncdir	= NULL,
-#if !HAVE_FUSE3
-	.ftruncate	= NULL,
-	.getdir		= NULL,
-#endif
 	.getxattr	= NULL,
 	.link		= NULL,
 	.listxattr	= NULL,
@@ -1186,15 +749,12 @@ const struct fuse_operations lxcfs_ops = {
 	.statfs		= NULL,
 	.symlink	= NULL,
 	.unlink		= NULL,
-#if !HAVE_FUSE3
-	.utime		= NULL,
-#endif
 };
 
 static void usage(void)
 {
 	lxcfs_info("Usage: lxcfs <directory>\n");
-	lxcfs_info("lxcfs is a FUSE-based proc, sys and cgroup virtualizing filesystem\n");
+	lxcfs_info("lxcfs is a FUSE-based proc, sys virtualizing filesystem\n");
 	lxcfs_info("Options :");
 	lxcfs_info("  -d, --debug          Run lxcfs with debugging enabled");
 	lxcfs_info("  -f, --foreground     Run lxcfs in the foreground");
@@ -1207,7 +767,6 @@ static void usage(void)
 	lxcfs_info("  -v, --version        Print lxcfs version");
 	lxcfs_info("  --enable-cfs         Enable CPU virtualization via CPU shares");
 	lxcfs_info("  --enable-pidfd       Use pidfd for process tracking");
-	lxcfs_info("  --enable-cgroup      Enable cgroup emulation code");
 	lxcfs_info("  --runtime-dir=DIR    Path to use as the runtime directory.");
 	lxcfs_info("                       Default is %s", DEFAULT_RUNTIME_PATH);
 	exit(EXIT_FAILURE);
@@ -1251,6 +810,7 @@ static int set_pidfile(char *pidfile)
 static const struct option long_options[] = {
 	{"debug",		no_argument,		0,	'd'	},
 	{"disable-swap",	no_argument,		0,	'u'	},
+	{"disable-zswap",	no_argument,		0,	'z'	},
 	{"enable-loadavg",	no_argument,		0,	'l'	},
 	{"foreground",		no_argument,		0,	'f'	},
 	{"help",		no_argument,		0,	'h'	},
@@ -1258,7 +818,7 @@ static const struct option long_options[] = {
 
 	{"enable-cfs",		no_argument,		0,	  0	},
 	{"enable-pidfd",	no_argument,		0,	  0	},
-	{"enable-cgroup",	no_argument,		0,	  0	},
+	{"enable-psi-poll",	no_argument,		0,	  0	},
 
 	{"pidfile",		required_argument,	0,	'p'	},
 	{"runtime-dir",		required_argument,	0,	  0	},
@@ -1306,9 +866,6 @@ int main(int argc, char *argv[])
 	char *pidfile = NULL, *token = NULL;
 	char pidfile_buf[PATH_MAX + sizeof(PID_FILE)] = {};
 	bool debug = false, foreground = false;
-#if !HAVE_FUSE3
-	bool nonempty = false;
-#endif
 	bool load_use = false;
 	/*
 	 * what we pass to fuse_main is:
@@ -1330,19 +887,21 @@ int main(int argc, char *argv[])
 	}
 
 	opts->swap_off = false;
-	opts->use_pidfd = false;
+	opts->zswap_off = false;
+	opts->use_pidfd = true;
 	opts->use_cfs = false;
-	opts->version = 2;
+	opts->psi_poll_on = false;
+	opts->version = 4;
 
 	while ((c = getopt_long(argc, argv, "dulfhvso:p:", long_options, &idx)) != -1) {
 		switch (c) {
 		case 0:
 			if (strcmp(long_options[idx].name, "enable-pidfd") == 0)
-				opts->use_pidfd = true;
+				lxcfs_info("--enable-pidfd option is deprecated. This behavior is now default.");
 			else if (strcmp(long_options[idx].name, "enable-cfs") == 0)
 				opts->use_cfs = true;
-			else if (strcmp(long_options[idx].name, "enable-cgroup") == 0)
-				cgroup_is_enabled = true;
+			else if (strcmp(long_options[idx].name, "enable-psi-poll") == 0)
+				opts->psi_poll_on = true;
 			else if (strcmp(long_options[idx].name, "runtime-dir") == 0)
 				runtime_path_arg = optarg;
 			else
@@ -1374,6 +933,9 @@ int main(int argc, char *argv[])
 		case 'u':
 			opts->swap_off = true;
 			break;
+		case 'z':
+			opts->zswap_off = true;
+			break;
 		case 'v':
 			lxcfs_info("%s", STRINGIFY(PROJECT_VERSION));
 			exit(EXIT_SUCCESS);
@@ -1398,10 +960,10 @@ int main(int argc, char *argv[])
 	}
 
 	if (runtime_path_arg) {
-		strcpy(runtime_path, runtime_path_arg);
+		strlcpy(runtime_path, runtime_path_arg, sizeof(runtime_path));
 		lxcfs_info("runtime path set to %s", runtime_path);
 	}
-	strcpy(opts->runtime_path, runtime_path);
+	strlcpy(opts->runtime_path, runtime_path, sizeof(opts->runtime_path));
 
 	fuse_argv[fuse_argc++] = argv[0];
 	if (debug)
@@ -1443,9 +1005,6 @@ int main(int argc, char *argv[])
 
 			/* default with fuse3 */
 			if (strcmp(token, "nonempty") == 0) {
-				#if !HAVE_FUSE3
-				nonempty = true;
-				#endif
 				continue;
 			}
 
@@ -1462,20 +1021,6 @@ int main(int argc, char *argv[])
 		lxcfs_error("Failed to copy fuse argument \"allow_other,entry_timeout=0.5,attr_timeout=0.5\"");
 		goto out;
 	}
-
-#if !HAVE_FUSE3
-	if (nonempty) {
-		if (append_comma_separate(&new_fuse_opts, "nonempty")) {
-			lxcfs_error("Failed to copy fuse argument \"nonempty\"");
-			goto out;
-		}
-	}
-
-	if (append_comma_separate(&new_fuse_opts, "direct_io")) {
-		lxcfs_error("Failed to copy fuse argument \"direct_io\"");
-		goto out;
-	}
-#endif
 
 	/*
 	 * We can't use default_permissions since we still support systems that
@@ -1500,12 +1045,15 @@ int main(int argc, char *argv[])
 		goto out;
 	}
 
-#if HAVE_FUSE3
 	if (fuse_init_intr_signal(LXCFS_INTR_SIGNAL)) {
 		lxcfs_error("Failed to install fuse interrupt signal handler");
 		goto out;
 	}
-#endif
+
+	if (install_signal_handler(SIG_NOTIFY_POLL_WAKEUP, sig_noop_handler)) {
+		lxcfs_error("%s - Failed to install SIG_NOTIFY_POLL_WAKEUP signal handler", strerror(errno));
+		goto out;
+	}
 
 	if (!pidfile) {
 		snprintf(pidfile_buf, sizeof(pidfile_buf), "%s%s", runtime_path, PID_FILE);

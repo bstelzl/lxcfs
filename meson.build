@@ -4,7 +4,7 @@
 project(
     'lxcfs',
     'c',
-    version: '6.0.0',
+    version: '7.0.0',
     license: 'LGPLv2+',
     default_options: [
         'b_colorout=always',
@@ -69,6 +69,7 @@ conf.set_quoted('LXCFSTARGETDIR', join_paths(localstatedir, 'lib/lxcfs'))
 # Custom configuration.
 init_script = get_option('init-script')
 want_tests = get_option('tests')
+want_mocks = get_option('mocks')
 want_docs = get_option('docs')
 
 # Build flags.
@@ -133,11 +134,13 @@ foreach ident: [
     ['pidfd_send_signal',
      '''#include <stdlib.h>
         #include <unistd.h>
+        #include <sys/pidfd.h>
         #include <signal.h>
         #include <sys/wait.h>'''],
     ['pidfd_open',
      '''#include <stdlib.h>
         #include <unistd.h>
+        #include <sys/pidfd.h>
         #include <signal.h>
         #include <sys/wait.h>'''],
 ]
@@ -159,20 +162,12 @@ if fuse_version == '3' or fuse_version == 'auto'
     endif
 endif
 
-if fuse_version == '2' or (not libfuse.found() and fuse_version == 'auto')
-    libfuse = dependency('fuse', version: '>= 2.6')
-    if libfuse.found()
-        conf.set10('HAVE_FUSE', true)
-        conf.set('FUSE_USE_VERSION', 26)
-        conf.set10('HAVE_FUSE_RETURNS_DT_TYPE', true)
-    endif
-endif
-
 if not libfuse.found()
 	error('no usable fuse version found')
 endif
 
 libdl = cc.find_library('dl')
+libm = cc.find_library('m')
 threads = dependency('threads')
 
 config_h = configure_file(
@@ -182,7 +177,7 @@ config_include = include_directories('.')
 add_project_arguments('-include', 'config.h', language: 'c')
 
 # Binary.
-lxcfs_sources = files('src/lxcfs.c')
+lxcfs_sources = files('src/lxcfs.c', 'src/utils.c')
 lxcfs = executable(
     'lxcfs',
     lxcfs_sources,
@@ -204,8 +199,6 @@ liblxcfs_sources = files(
     'src/cgroups/cgroup.h',
     'src/cgroups/cgroup_utils.c',
     'src/cgroups/cgroup_utils.h',
-    'src/cgroup_fuse.c',
-    'src/cgroup_fuse.h',
     'src/cpuset_parse.c',
     'src/cpuset_parse.h',
     'src/lxcfs.c',
@@ -229,15 +222,24 @@ liblxcfs_common_dependencies = declare_dependency(
     sources: liblxcfs_sources,
     dependencies: [
         threads,
+        libm,
         libfuse,
     ])
+
+liblxcfs_cargs = []
+liblxcfstest_cargs = ['-DRELOADTEST', '-DDEBUG']
+if want_mocks == true
+    liblxcfs_cargs = ['-DPSITRIGGERTEST', '-DDEBUG']
+    liblxcfstest_cargs += ['-DPSITRIGGERTEST']
+endif
 
 liblxcfs = shared_module(
     'lxcfs',
     liblxcfs_sources,
     dependencies: liblxcfs_common_dependencies,
     install: true,
-    install_dir: lxcfsdir)
+    install_dir: lxcfsdir,
+    c_args: liblxcfs_cargs)
 
 # Tests.
 test_programs = []
@@ -248,7 +250,7 @@ if want_tests == true
         dependencies: liblxcfs_common_dependencies,
         install: false,
         install_dir: lxcfsdir,
-        c_args: '-DRELOADTEST -DDEBUG')
+        c_args: liblxcfstest_cargs)
 endif
 
 # RPM spec.
@@ -306,6 +308,7 @@ status = [
     'lxcfs source root directory:	@0@'.format(project_source_root),
     'init system(s):		@0@'.format(init_script),
     'tests:				@0@'.format(want_tests),
+    'mocks:				@0@'.format(want_mocks),
     'documentation:			@0@'.format(want_docs),
 ]
 message('\n         '.join(status))

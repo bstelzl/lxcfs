@@ -40,6 +40,7 @@ extern int read_file_fuse(const char *path, char *buf, size_t size,
 			  struct file_info *d);
 extern int read_file_fuse_with_offset(const char *path, char *buf, size_t size,
 				      off_t offset, struct file_info *d);
+extern bool try_realloc_proc_buf(struct file_info *d, const char *path);
 extern void prune_init_slice(char *cg);
 extern int wait_for_pid(pid_t pid);
 
@@ -81,5 +82,13 @@ extern char *read_file_at(int dfd, const char *fnam, unsigned int o_flags);
 extern int get_task_personality(pid_t pid, __u32 *personality);
 extern bool can_access_personality(void);
 extern int get_host_personality(__u32 *personality);
+
+#if !HAVE_STRLCPY
+extern size_t strlcpy(char *, const char *, size_t);
+#endif
+
+#if !HAVE_STRLCAT
+extern size_t strlcat(char *d, const char *s, size_t n);
+#endif
 
 #endif /* __LXCFS_UTILS_H */
